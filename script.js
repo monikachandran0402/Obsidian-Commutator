@@ -5,6 +5,7 @@
   const hudScore = document.getElementById("hud-score");
   const hudWave = document.getElementById("hud-wave");
   const hudHealth = document.getElementById("hud-health");
+  const hudContacts = document.getElementById("hud-contacts");
   const finalScoreEl = document.getElementById("final-score");
 
   const overlayStart = document.getElementById("overlay-start");
@@ -42,9 +43,16 @@
 
   // Rotating mechanical quarry rotors with distinct speeds & directions
   const rotors = [
-    { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.4, label: "SLOW" },
-    { x: 480, y: 368, r: 34, blades: 5, angle: 0.6, speed: -2.2, label: "MED" },
-    { x: 760, y: 386, r: 28, blades: 4, angle: 1.1, speed: 3.1, label: "FAST" }
+    { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.4, currentSpeed: 1.4, label: "SLOW" },
+    { x: 480, y: 368, r: 34, blades: 5, angle: 0.6, speed: -2.2, currentSpeed: -2.2, label: "MED" },
+    { x: 760, y: 386, r: 28, blades: 4, angle: 1.1, speed: 3.1, currentSpeed: 3.1, label: "FAST" }
+  ];
+
+  // Interactive brush contacts linked to each rotor
+  const contacts = [
+    { id: 0, keyLabel: "1", x: 112, y: 482, w: 46, h: 26, rotorIndex: 0, connected: true },
+    { id: 1, keyLabel: "2", x: 457, y: 482, w: 46, h: 26, rotorIndex: 1, connected: true },
+    { id: 2, keyLabel: "3", x: 802, y: 482, w: 46, h: 26, rotorIndex: 2, connected: true }
   ];
 
   // Background distant ridge points
@@ -185,6 +193,9 @@
     player.swingTimer = 0;
     player.swingCooldown = 0;
 
+    for (const c of contacts) c.connected = true;
+    for (const r of rotors) r.currentSpeed = r.speed;
+
     populateCrystals(5);
     updateHud();
   }
@@ -193,6 +204,23 @@
     hudScore.textContent = String(score);
     hudWave.textContent = String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
+    if (hudContacts) {
+      const onCount = contacts.filter((c) => c.connected).length;
+      hudContacts.textContent = `${onCount}/${contacts.length} ON`;
+      hudContacts.style.color = onCount === contacts.length ? "#7be0ff" : onCount === 0 ? "#ff6b2b" : "#ffd166";
+    }
+  }
+
+  function flipContact(index) {
+    const contact = contacts[index];
+    if (!contact) return;
+    contact.connected = !contact.connected;
+    const rotor = rotors[contact.rotorIndex];
+    spawnLavaSpark(contact.x + contact.w / 2, contact.y + contact.h / 2);
+    if (rotor && contact.connected) {
+      spawnLavaSpark(rotor.x, rotor.y);
+    }
+    updateHud();
   }
 
   function setState(next) {
@@ -280,9 +308,13 @@
       if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
     }
 
-    // Rotate mechanical rotors in all active visual states
-    for (const r of rotors) {
-      r.angle += r.speed * dt;
+    // Rotate mechanical rotors smoothly based on their brush contact state
+    for (let i = 0; i < rotors.length; i++) {
+      const r = rotors[i];
+      const linked = contacts.find((c) => c.rotorIndex === i);
+      const targetSpeed = linked && !linked.connected ? 0 : r.speed;
+      r.currentSpeed += (targetSpeed - r.currentSpeed) * Math.min(1, dt * 6);
+      r.angle += r.currentSpeed * dt;
     }
 
     if (state !== "playing") return;
@@ -411,6 +443,7 @@
     const pcx = player.x + player.w / 2;
     const pcy = player.y + player.h / 2;
     for (const r of rotors) {
+      if (Math.abs(r.currentSpeed) < 0.25) continue;
       const dx = pcx - r.x;
       const dy = pcy - r.y;
       const dist = Math.hypot(dx, dy);
@@ -509,6 +542,63 @@
       // Outline
       ctx.strokeStyle = p.kind === "obsidian" ? "#2f3d59" : "#3a2926";
       ctx.strokeRect(p.x, p.y, p.w, p.h);
+    }
+  }
+
+  function drawBrushContacts() {
+    for (const c of contacts) {
+      const r = rotors[c.rotorIndex];
+      const cx = c.x + c.w / 2;
+      const cy = c.y + c.h / 2;
+
+      // Conduit line linking brush contact to its rotor
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx, c.y);
+      ctx.lineTo(r.x, r.y);
+      if (c.connected) {
+        ctx.strokeStyle = "#5eead4";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -worldTime * 36;
+      } else {
+        ctx.strokeStyle = "rgba(180, 120, 100, 0.35)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 8]);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      // Contact housing
+      ctx.fillStyle = c.connected ? "#163038" : "#2b1919";
+      ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.strokeStyle = c.connected ? "#5eead4" : "#ff6b2b";
+      ctx.lineWidth = 2;
+      ctx.strokeRect(c.x, c.y, c.w, c.h);
+
+      // Flip lever arm inside the brush contact
+      ctx.save();
+      ctx.translate(cx, cy + 5);
+      ctx.rotate(c.connected ? 0.55 : -0.55);
+      ctx.strokeStyle = c.connected ? "#ffd166" : "#9e8e8a";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(0, -14);
+      ctx.stroke();
+      ctx.fillStyle = c.connected ? "#7be0ff" : "#ff6b2b";
+      ctx.beginPath();
+      ctx.arc(0, -14, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Connection status label & hotkey
+      ctx.save();
+      ctx.font = "700 11px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = c.connected ? "#7be0ff" : "#ff8a65";
+      ctx.fillText(`[${c.keyLabel}] ${c.connected ? "ON" : "OFF"}`, cx, c.y + c.h + 14);
+      ctx.restore();
     }
   }
 
@@ -730,6 +820,7 @@
 
     drawBackground();
     drawPlatforms();
+    drawBrushContacts();
     drawRotors();
     drawCrystals();
     drawPlayer();
@@ -756,6 +847,9 @@
     }
     keys[e.code] = true;
     if (e.code === "KeyJ" || e.code === "KeyE") triggerSwing();
+    if (e.code === "Digit1") flipContact(0);
+    if (e.code === "Digit2") flipContact(1);
+    if (e.code === "Digit3") flipContact(2);
     if (e.code === "KeyP" && (state === "playing" || state === "paused")) {
       setState(state === "playing" ? "paused" : "playing");
     }
@@ -773,7 +867,20 @@
     }
   });
 
-  canvas.addEventListener("mousedown", () => {
+  canvas.addEventListener("mousedown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    const my = ((e.clientY - rect.top) / rect.height) * H;
+
+    // Check if player clicked any brush contact switch
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i];
+      if (mx >= c.x - 6 && mx <= c.x + c.w + 6 && my >= c.y - 6 && my <= c.y + c.h + 18) {
+        flipContact(i);
+        return;
+      }
+    }
+
     triggerSwing();
   });
 
