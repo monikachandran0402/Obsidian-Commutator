@@ -1,0 +1,655 @@
+(() => {
+  const canvas = document.getElementById("game-canvas");
+  const ctx = canvas.getContext("2d");
+
+  const hudScore = document.getElementById("hud-score");
+  const hudWave = document.getElementById("hud-wave");
+  const hudHealth = document.getElementById("hud-health");
+  const finalScoreEl = document.getElementById("final-score");
+
+  const overlayStart = document.getElementById("overlay-start");
+  const overlayPause = document.getElementById("overlay-pause");
+  const overlayGameOver = document.getElementById("overlay-gameover");
+
+  const btnStart = document.getElementById("btn-start");
+  const btnResume = document.getElementById("btn-resume");
+  const btnRestart = document.getElementById("btn-restart");
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const GRAVITY = 1350;
+  const LAVA_Y = H - 42;
+
+  const keys = Object.create(null);
+  let state = "title"; // "title" | "playing" | "paused" | "gameover"
+  let score = 0;
+  let wave = 1;
+  let lastTime = 0;
+  let worldTime = 0;
+  let shakeTime = 0;
+
+  // Quarry platforms: strictly 2D terraced basalt & volcanic glass ledges
+  const platforms = [
+    { x: 40, y: 428, w: 880, h: 46, kind: "floor" },
+    { x: 95, y: 332, w: 210, h: 24, kind: "ledge" },
+    { x: 375, y: 295, w: 210, h: 24, kind: "obsidian" },
+    { x: 655, y: 332, w: 210, h: 24, kind: "ledge" },
+    { x: 210, y: 212, w: 170, h: 22, kind: "obsidian" },
+    { x: 580, y: 212, w: 170, h: 22, kind: "obsidian" }
+  ];
+
+  // Background distant ridge points
+  const farRidge = [
+    [0, 310], [85, 250], [175, 275], [270, 175], [355, 235],
+    [455, 130], [545, 210], [640, 165], [735, 245], [840, 195],
+    [960, 275]
+  ];
+
+  const midRidge = [
+    [0, 360], [120, 305], [240, 340], [340, 265], [480, 320],
+    [600, 255], [720, 315], [850, 280], [960, 345]
+  ];
+
+  const player = {
+    x: W / 2 - 16,
+    y: 360,
+    w: 32,
+    h: 46,
+    vx: 0,
+    vy: 0,
+    speed: 290,
+    jumpForce: 560,
+    facing: 1,
+    grounded: false,
+    health: 3,
+    invuln: 0,
+    swingTimer: 0,
+    swingCooldown: 0
+  };
+
+  let crystals = [];
+  let embers = [];
+  let hazards = [];
+  let particles = [];
+  let hazardTimer = 1.6;
+
+  function initAmbientEmbers() {
+    embers = Array.from({ length: 34 }, () => ({
+      x: Math.random() * W,
+      y: Math.random() * LAVA_Y,
+      r: 1.2 + Math.random() * 2.4,
+      vy: 18 + Math.random() * 34,
+      vx: (Math.random() - 0.5) * 18,
+      alpha: 0.3 + Math.random() * 0.65
+    }));
+  }
+
+  function spawnCrystalOnPlatform(plat) {
+    const margin = 28;
+    const cx = plat.x + margin + Math.random() * Math.max(10, plat.w - margin * 2);
+    crystals.push({
+      x: cx,
+      y: plat.y,
+      h: 34 + Math.random() * 14,
+      w: 22,
+      hp: 2,
+      maxHp: 2,
+      hue: Math.random() > 0.35 ? "cyan" : "violet",
+      pulse: Math.random() * Math.PI * 2,
+      hitFlash: 0
+    });
+  }
+
+  function populateCrystals(count) {
+    while (crystals.length < count) {
+      const plat = platforms[Math.floor(Math.random() * platforms.length)];
+      spawnCrystalOnPlatform(plat);
+    }
+  }
+
+  function spawnGlassBurst(x, y, hue, amount) {
+    const colors =
+      hue === "cyan"
+        ? ["#7be0ff", "#38bdf8", "#1e293b", "#e0f2fe"]
+        : ["#c4b5fd", "#8b5cf6", "#1e1b2e", "#ede9fe"];
+
+    for (let i = 0; i < amount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 70 + Math.random() * 210;
+      particles.push({
+        x,
+        y,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 90,
+        size: 3 + Math.random() * 5,
+        rot: Math.random() * Math.PI,
+        vrot: (Math.random() - 0.5) * 10,
+        color: colors[i % colors.length],
+        life: 0.45 + Math.random() * 0.45,
+        maxLife: 0.9
+      });
+    }
+  }
+
+  function spawnLavaSpark(x, y) {
+    for (let i = 0; i < 8; i++) {
+      particles.push({
+        x,
+        y,
+        vx: (Math.random() - 0.5) * 180,
+        vy: -80 - Math.random() * 140,
+        size: 2.5 + Math.random() * 3.5,
+        rot: 0,
+        vrot: 0,
+        color: i % 2 === 0 ? "#ffb84d" : "#ff5722",
+        life: 0.3 + Math.random() * 0.3,
+        maxLife: 0.6
+      });
+    }
+  }
+
+  function resetGame() {
+    score = 0;
+    wave = 1;
+    hazardTimer = 1.6;
+    hazards = [];
+    particles = [];
+    crystals = [];
+
+    player.x = W / 2 - player.w / 2;
+    player.y = 360;
+    player.vx = 0;
+    player.vy = 0;
+    player.facing = 1;
+    player.grounded = false;
+    player.health = 3;
+    player.invuln = 0;
+    player.swingTimer = 0;
+    player.swingCooldown = 0;
+
+    populateCrystals(5);
+    updateHud();
+  }
+
+  function updateHud() {
+    hudScore.textContent = String(score);
+    hudWave.textContent = String(wave);
+    hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
+  }
+
+  function setState(next) {
+    state = next;
+    overlayStart.classList.toggle("visible", next === "title");
+    overlayPause.classList.toggle("visible", next === "paused");
+    overlayGameOver.classList.toggle("visible", next === "gameover");
+    if (next === "gameover") {
+      finalScoreEl.textContent = String(score);
+    }
+  }
+
+  function triggerSwing() {
+    if (state !== "playing" || player.swingCooldown > 0) return;
+    player.swingTimer = 0.2;
+    player.swingCooldown = 0.28;
+
+    const hitX = player.facing === 1 ? player.x + player.w + 18 : player.x - 18;
+    const hitY = player.y + player.h * 0.55;
+    const reach = 52;
+
+    for (let i = crystals.length - 1; i >= 0; i--) {
+      const c = crystals[i];
+      const dx = c.x - hitX;
+      const dy = c.y - c.h * 0.5 - hitY;
+      if (Math.hypot(dx, dy) <= reach) {
+        c.hp -= 1;
+        c.hitFlash = 0.14;
+        spawnGlassBurst(c.x, c.y - c.h * 0.5, c.hue, 7);
+        shakeTime = 0.08;
+
+        if (c.hp <= 0) {
+          score += 10;
+          wave = 1 + Math.floor(score / 60);
+          spawnGlassBurst(c.x, c.y - c.h * 0.5, c.hue, 16);
+          crystals.splice(i, 1);
+          populateCrystals(Math.min(7, 4 + Math.floor(wave / 2)));
+          updateHud();
+        }
+        break;
+      }
+    }
+  }
+
+  function damagePlayer() {
+    if (player.invuln > 0 || state !== "playing") return;
+    player.health -= 1;
+    player.invuln = 1.25;
+    shakeTime = 0.18;
+    updateHud();
+    if (player.health <= 0) {
+      setState("gameover");
+    }
+  }
+
+  function update(dt) {
+    worldTime += dt;
+    if (shakeTime > 0) shakeTime = Math.max(0, shakeTime - dt);
+
+    // Ambient embers move in every state so the quarry feels alive
+    for (const e of embers) {
+      e.y -= e.vy * dt;
+      e.x += Math.sin(worldTime * 1.6 + e.r) * 14 * dt + e.vx * dt;
+      if (e.y < -10) {
+        e.y = LAVA_Y;
+        e.x = Math.random() * W;
+      }
+      if (e.x < -10) e.x = W + 10;
+      if (e.x > W + 10) e.x = -10;
+    }
+
+    // Update particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 420 * dt;
+      p.rot += p.vrot * dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    for (const c of crystals) {
+      c.pulse += dt * 3;
+      if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
+    }
+
+    if (state !== "playing") return;
+
+    // Player horizontal input
+    let move = 0;
+    if (keys.ArrowLeft || keys.KeyA) move -= 1;
+    if (keys.ArrowRight || keys.KeyD) move += 1;
+
+    player.vx = move * player.speed;
+    if (move !== 0) player.facing = move;
+
+    if ((keys.Space || keys.ArrowUp || keys.KeyW) && player.grounded) {
+      player.vy = -player.jumpForce;
+      player.grounded = false;
+    }
+
+    if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
+    if (player.swingCooldown > 0) player.swingCooldown = Math.max(0, player.swingCooldown - dt);
+    if (player.invuln > 0) player.invuln = Math.max(0, player.invuln - dt);
+
+    const prevBottom = player.y + player.h;
+    player.vy += GRAVITY * dt;
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+
+    // Keep inside quarry walls
+    player.x = Math.max(16, Math.min(W - 16 - player.w, player.x));
+
+    // Platform collisions (one-way ledges + solid floor)
+    player.grounded = false;
+    if (player.vy >= 0) {
+      for (const plat of platforms) {
+        const withinX = player.x + player.w > plat.x + 4 && player.x < plat.x + plat.w - 4;
+        if (withinX && prevBottom <= plat.y + 8 && player.y + player.h >= plat.y) {
+          player.y = plat.y - player.h;
+          player.vy = 0;
+          player.grounded = true;
+          break;
+        }
+      }
+    }
+
+    // Lava pit check
+    if (player.y + player.h > LAVA_Y) {
+      damagePlayer();
+      player.y = 320;
+      player.x = W / 2 - player.w / 2;
+      player.vy = -220;
+    }
+
+    // Spawn falling slag embers
+    hazardTimer -= dt;
+    if (hazardTimer <= 0) {
+      const interval = Math.max(0.55, 1.55 - (wave - 1) * 0.14);
+      hazardTimer = interval;
+      hazards.push({
+        x: 60 + Math.random() * (W - 120),
+        y: -18,
+        r: 9 + Math.random() * 5,
+        vy: 190 + wave * 28 + Math.random() * 70
+      });
+    }
+
+    for (let i = hazards.length - 1; i >= 0; i--) {
+      const h = hazards[i];
+      h.y += h.vy * dt;
+
+      // Player hit check
+      const px = player.x + player.w / 2;
+      const py = player.y + player.h / 2;
+      if (Math.hypot(h.x - px, h.y - py) < h.r + 18) {
+        spawnLavaSpark(h.x, h.y);
+        hazards.splice(i, 1);
+        damagePlayer();
+        continue;
+      }
+
+      if (h.y > LAVA_Y + 8) {
+        spawnLavaSpark(h.x, LAVA_Y);
+        hazards.splice(i, 1);
+      }
+    }
+  }
+
+  function drawRidge(points, color, baseY) {
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], baseY);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(points[points.length - 1][0], baseY);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  function drawBackground() {
+    // Smoky volcanic sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, LAVA_Y);
+    sky.addColorStop(0, "#120c14");
+    sky.addColorStop(0.45, "#24131c");
+    sky.addColorStop(0.82, "#4a1f1b");
+    sky.addColorStop(1, "#853118");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // Distant caldera glow
+    const glow = ctx.createRadialGradient(455, 195, 20, 455, 195, 260);
+    glow.addColorStop(0, "rgba(255, 128, 48, 0.35)");
+    glow.addColorStop(1, "rgba(255, 80, 20, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, W, H);
+
+    // Layered 2D volcanic ridges
+    drawRidge(farRidge, "#1b1116", LAVA_Y);
+    drawRidge(midRidge, "#150e12", LAVA_Y);
+
+    // Subtle magma fissure lines in background cliff
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 112, 43, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(340, 268);
+    ctx.lineTo(352, 310);
+    ctx.lineTo(338, 355);
+    ctx.lineTo(350, 420);
+    ctx.moveTo(600, 258);
+    ctx.lineTo(612, 315);
+    ctx.lineTo(598, 368);
+    ctx.lineTo(610, 420);
+    ctx.stroke();
+    ctx.restore();
+
+    // Ambient rising embers
+    for (const e of embers) {
+      ctx.fillStyle = `rgba(255, 175, 85, ${e.alpha})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawPlatforms() {
+    for (const p of platforms) {
+      // Base basalt slab
+      ctx.fillStyle = p.kind === "obsidian" ? "#1c1f2e" : "#221a1d";
+      ctx.fillRect(p.x, p.y, p.w, p.h);
+
+      // Faceted top edge
+      ctx.fillStyle = p.kind === "obsidian" ? "#4cc9f0" : "#5e433a";
+      ctx.fillRect(p.x, p.y, p.w, 4);
+
+      // Subtle diagonal 2D glass/rock facets
+      ctx.strokeStyle =
+        p.kind === "obsidian"
+          ? "rgba(123, 224, 255, 0.25)"
+          : "rgba(255, 160, 100, 0.14)";
+      ctx.lineWidth = 1.5;
+      for (let x = p.x + 24; x < p.x + p.w - 16; x += 38) {
+        ctx.beginPath();
+        ctx.moveTo(x, p.y + 4);
+        ctx.lineTo(x - 10, p.y + p.h);
+        ctx.stroke();
+      }
+
+      // Outline
+      ctx.strokeStyle = p.kind === "obsidian" ? "#2f3d59" : "#3a2926";
+      ctx.strokeRect(p.x, p.y, p.w, p.h);
+    }
+  }
+
+  function drawCrystals() {
+    for (const c of crystals) {
+      const glowAlpha = 0.22 + Math.sin(c.pulse) * 0.08;
+      const primary = c.hitFlash > 0 ? "#ffffff" : c.hue === "cyan" ? "#5eead4" : "#a78bfa";
+      const dark = c.hue === "cyan" ? "#155e75" : "#4c1d95";
+      const glow = c.hue === "cyan"
+        ? `rgba(94, 234, 212, ${glowAlpha})`
+        : `rgba(167, 139, 250, ${glowAlpha})`;
+
+      // Soft aura
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y - c.h * 0.5, 24, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main obsidian glass shard
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y - c.h);
+      ctx.lineTo(c.x + c.w * 0.55, c.y - c.h * 0.35);
+      ctx.lineTo(c.x + c.w * 0.32, c.y);
+      ctx.lineTo(c.x - c.w * 0.35, c.y);
+      ctx.lineTo(c.x - c.w * 0.52, c.y - c.h * 0.42);
+      ctx.closePath();
+      ctx.fillStyle = dark;
+      ctx.fill();
+
+      // Bright inner facet
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y - c.h);
+      ctx.lineTo(c.x + c.w * 0.18, c.y - c.h * 0.35);
+      ctx.lineTo(c.x, c.y);
+      ctx.lineTo(c.x - c.w * 0.42, c.y - c.h * 0.4);
+      ctx.closePath();
+      ctx.fillStyle = primary;
+      ctx.fill();
+
+      // Small side shard
+      ctx.beginPath();
+      ctx.moveTo(c.x + 12, c.y - c.h * 0.55);
+      ctx.lineTo(c.x + 20, c.y - c.h * 0.18);
+      ctx.lineTo(c.x + 10, c.y);
+      ctx.lineTo(c.x + 4, c.y);
+      ctx.closePath();
+      ctx.fillStyle = dark;
+      ctx.fill();
+    }
+  }
+
+  function drawPlayer() {
+    if (player.invuln > 0 && Math.floor(player.invuln * 14) % 2 === 0) return;
+
+    const px = player.x;
+    const py = player.y;
+
+    ctx.save();
+    // Body / quarry suit
+    ctx.fillStyle = "#313742";
+    ctx.fillRect(px + 4, py + 16, player.w - 8, player.h - 22);
+
+    // Boots
+    ctx.fillStyle = "#191518";
+    ctx.fillRect(px + 4, py + player.h - 8, 10, 8);
+    ctx.fillRect(px + player.w - 14, py + player.h - 8, 10, 8);
+
+    // Helmet
+    ctx.fillStyle = "#d97706";
+    ctx.beginPath();
+    ctx.arc(px + player.w / 2, py + 12, 12, Math.PI, 0);
+    ctx.lineTo(px + player.w - 3, py + 16);
+    ctx.lineTo(px + 3, py + 16);
+    ctx.closePath();
+    ctx.fill();
+
+    // Headlamp visor
+    const lampX = player.facing === 1 ? px + player.w - 8 : px + 8;
+    ctx.fillStyle = "#fef08a";
+    ctx.beginPath();
+    ctx.arc(lampX, py + 11, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pickaxe swing
+    const handX = player.facing === 1 ? px + player.w - 4 : px + 4;
+    const handY = py + 24;
+    const swingAngle =
+      player.swingTimer > 0
+        ? (player.facing === 1 ? 0.9 : -0.9) * (1 - player.swingTimer / 0.2)
+        : player.facing === 1
+          ? -0.35
+          : 0.35;
+
+    ctx.translate(handX, handY);
+    ctx.rotate(swingAngle);
+    ctx.strokeStyle = "#8d6e63";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(player.facing * 26, -10);
+    ctx.stroke();
+
+    // Pickaxe blade
+    ctx.strokeStyle = "#9be7ff";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(player.facing * 22, -20);
+    ctx.lineTo(player.facing * 32, -2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHazards() {
+    for (const h of hazards) {
+      ctx.fillStyle = "rgba(255, 87, 34, 0.3)";
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.r + 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ff6b2b";
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffd166";
+      ctx.beginPath();
+      ctx.arc(h.x - h.r * 0.25, h.y - h.r * 0.25, h.r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.7);
+      ctx.restore();
+    }
+  }
+
+  function drawLavaPool() {
+    const lavaGrad = ctx.createLinearGradient(0, LAVA_Y, 0, H);
+    lavaGrad.addColorStop(0, "#ffb84d");
+    lavaGrad.addColorStop(0.28, "#ff5722");
+    lavaGrad.addColorStop(1, "#9a1d0c");
+    ctx.fillStyle = lavaGrad;
+    ctx.fillRect(0, LAVA_Y, W, H - LAVA_Y);
+
+    // Animated crust ripples
+    ctx.fillStyle = "rgba(255, 224, 130, 0.5)";
+    for (let x = 0; x < W; x += 64) {
+      const waveOffset = Math.sin(worldTime * 2.5 + x * 0.04) * 3;
+      ctx.fillRect(x + 8, LAVA_Y + 4 + waveOffset, 32, 4);
+    }
+  }
+
+  function render() {
+    ctx.save();
+    if (shakeTime > 0) {
+      const dx = (Math.random() - 0.5) * 6;
+      const dy = (Math.random() - 0.5) * 6;
+      ctx.translate(dx, dy);
+    }
+
+    drawBackground();
+    drawPlatforms();
+    drawCrystals();
+    drawPlayer();
+    drawHazards();
+    drawParticles();
+    drawLavaPool();
+    ctx.restore();
+  }
+
+  function loop(timestamp) {
+    const dt = Math.min(0.05, (timestamp - lastTime) / 1000 || 0);
+    lastTime = timestamp;
+
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  // Input listeners
+  window.addEventListener("keydown", (e) => {
+    keys[e.code] = true;
+    if (e.code === "KeyJ" || e.code === "KeyE") triggerSwing();
+    if (e.code === "KeyP" && (state === "playing" || state === "paused")) {
+      setState(state === "playing" ? "paused" : "playing");
+    }
+    if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) {
+      e.preventDefault();
+    }
+  });
+
+  window.addEventListener("keyup", (e) => {
+    keys[e.code] = false;
+  });
+
+  canvas.addEventListener("mousedown", () => {
+    triggerSwing();
+  });
+
+  btnStart.addEventListener("click", () => {
+    resetGame();
+    setState("playing");
+  });
+
+  btnResume.addEventListener("click", () => {
+    setState("playing");
+  });
+
+  btnRestart.addEventListener("click", () => {
+    resetGame();
+    setState("playing");
+  });
+
+  // Boot
+  initAmbientEmbers();
+  populateCrystals(5);
+  updateHud();
+  requestAnimationFrame(loop);
+})();
