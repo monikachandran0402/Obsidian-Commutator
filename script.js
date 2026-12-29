@@ -40,6 +40,13 @@
     { x: 580, y: 212, w: 170, h: 22, kind: "obsidian" }
   ];
 
+  // Rotating mechanical quarry rotors with distinct speeds & directions
+  const rotors = [
+    { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.4, label: "SLOW" },
+    { x: 480, y: 368, r: 34, blades: 5, angle: 0.6, speed: -2.2, label: "MED" },
+    { x: 760, y: 386, r: 28, blades: 4, angle: 1.1, speed: 3.1, label: "FAST" }
+  ];
+
   // Background distant ridge points
   const farRidge = [
     [0, 310], [85, 250], [175, 275], [270, 175], [355, 235],
@@ -273,6 +280,11 @@
       if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
     }
 
+    // Rotate mechanical rotors in all active visual states
+    for (const r of rotors) {
+      r.angle += r.speed * dt;
+    }
+
     if (state !== "playing") return;
 
     // Player horizontal input with smooth acceleration & air control
@@ -394,6 +406,25 @@
         hazards.splice(i, 1);
       }
     }
+
+    // Mechanical rotor interactions (knockback, sparks & damage)
+    const pcx = player.x + player.w / 2;
+    const pcy = player.y + player.h / 2;
+    for (const r of rotors) {
+      const dx = pcx - r.x;
+      const dy = pcy - r.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < r.r + 16) {
+        const nx = dist > 0.001 ? dx / dist : 0;
+        const ny = dist > 0.001 ? dy / dist : -1;
+        player.vx = nx * 360;
+        player.vy = Math.min(-260, ny * 320);
+        player.grounded = false;
+        spawnLavaSpark(r.x + nx * r.r, r.y + ny * r.r);
+        damagePlayer();
+        break;
+      }
+    }
   }
 
   function drawRidge(points, color, baseY) {
@@ -478,6 +509,58 @@
       // Outline
       ctx.strokeStyle = p.kind === "obsidian" ? "#2f3d59" : "#3a2926";
       ctx.strokeRect(p.x, p.y, p.w, p.h);
+    }
+  }
+
+  function drawRotors() {
+    for (const r of rotors) {
+      ctx.save();
+      ctx.translate(r.x, r.y);
+
+      // Subtle dark mount ring
+      ctx.strokeStyle = "rgba(255, 148, 87, 0.25)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r.r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Rotating blades
+      ctx.rotate(r.angle);
+      for (let i = 0; i < r.blades; i++) {
+        ctx.save();
+        ctx.rotate((Math.PI * 2 * i) / r.blades);
+        ctx.fillStyle = "#3a3134";
+        ctx.beginPath();
+        ctx.moveTo(-5, -8);
+        ctx.lineTo(5, -8);
+        ctx.lineTo(8, -r.r);
+        ctx.lineTo(0, -r.r - 6);
+        ctx.lineTo(-4, -r.r);
+        ctx.closePath();
+        ctx.fill();
+
+        // Glowing hot blade tip
+        ctx.fillStyle = "#ff8533";
+        ctx.fillRect(-3, -r.r - 2, 6, 6);
+        ctx.restore();
+      }
+
+      // Mechanical hub
+      ctx.fillStyle = "#221b1e";
+      ctx.beginPath();
+      ctx.arc(0, 0, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#d97706";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Center rivet
+      ctx.fillStyle = "#ffd166";
+      ctx.beginPath();
+      ctx.arc(0, 0, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
     }
   }
 
@@ -647,6 +730,7 @@
 
     drawBackground();
     drawPlatforms();
+    drawRotors();
     drawCrystals();
     drawPlayer();
     drawHazards();
