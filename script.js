@@ -97,10 +97,17 @@
   let tokens = [];
   // Rotating mechanical quarry rotors with distinct speeds & directions
   const rotors = [
-    { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.4, currentSpeed: 1.4, label: "SLOW" },
-    { x: 480, y: 368, r: 34, blades: 5, angle: 0.6, speed: -2.2, currentSpeed: -2.2, label: "MED" },
-    { x: 760, y: 386, r: 28, blades: 4, angle: 1.1, speed: 3.1, currentSpeed: 3.1, label: "FAST" }
+    { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.75, currentSpeed: 1.75, label: "SLOW" },
+    { x: 480, y: 368, r: 34, blades: 5, angle: 0.6, speed: -2.65, currentSpeed: -2.65, label: "MED" },
+    { x: 760, y: 386, r: 28, blades: 4, angle: 1.1, speed: 3.55, currentSpeed: 3.55, label: "FAST" }
   ];
+
+  // Quarry checkpoints (save respawn position when touched)
+  const checkpoints = [
+    { x: 110, y: 428, active: false },
+    { x: 855, y: 428, active: false }
+  ];
+  let spawnPoint = { x: W / 2 - 16, y: 360 };
 
   // Interactive brush contacts linked to each rotor
   const contacts = [
@@ -292,6 +299,8 @@
 
     player.x = mode === "tutorial" ? 180 : W / 2 - player.w / 2;
     player.y = 360;
+    spawnPoint = { x: player.x, y: player.y };
+    for (const cp of checkpoints) cp.active = false;
     player.vx = 0;
     player.vy = 0;
     player.facing = 1;
@@ -509,13 +518,13 @@
       // Push lightweight collectible tokens horizontally
       for (const t of tokens) {
         if (t.collected) continue;
-        t.x = Math.max(40, Math.min(W - 40, t.x + windDir * 42 * dt));
+        t.x = Math.max(40, Math.min(W - 40, t.x + windDir * 64 * dt));
       }
     }
 
-    // Apply gentle wind nudge on the player (unguarded edges require careful movement)
+    // Apply stronger wind nudge on the player (unguarded edges require careful movement)
     if (windActive && state === "playing") {
-      player.x = Math.max(16, Math.min(W - 16 - player.w, player.x + windDir * 68 * dt));
+      player.x = Math.max(16, Math.min(W - 16 - player.w, player.x + windDir * 98 * dt));
     }
 
     // Timing mode surge cycle (gentle difficulty bump)
@@ -659,12 +668,24 @@
       }
     }
 
-    // Lava pit check
+    // Lava pit check (respawn at latest active checkpoint)
     if (player.y + player.h > LAVA_Y) {
       damagePlayer();
-      player.y = 320;
-      player.x = W / 2 - player.w / 2;
-      player.vy = -220;
+      player.x = spawnPoint.x;
+      player.y = spawnPoint.y;
+      player.vy = -180;
+    }
+
+    // Activate quarry checkpoints on touch
+    for (const cp of checkpoints) {
+      if (Math.hypot(cp.x - (player.x + player.w / 2), cp.y - 20 - (player.y + player.h / 2)) < 36) {
+        if (!cp.active) {
+          for (const other of checkpoints) other.active = false;
+          cp.active = true;
+          spawnPoint = { x: cp.x - player.w / 2, y: cp.y - player.h - 4 };
+          spawnGlassBurst(cp.x, cp.y - 26, "cyan", 10);
+        }
+      }
     }
 
     // Spawn falling slag embers only in full quarry mode
@@ -1058,6 +1079,28 @@
     }
   }
 
+  function drawCheckpoints() {
+    for (const cp of checkpoints) {
+      ctx.save();
+      ctx.fillStyle = "#3a3134";
+      ctx.fillRect(cp.x - 2, cp.y - 42, 4, 42);
+      ctx.fillStyle = cp.active ? "#5eead4" : "#8d7b74";
+      ctx.beginPath();
+      ctx.moveTo(cp.x + 2, cp.y - 42);
+      ctx.lineTo(cp.x + 22, cp.y - 34);
+      ctx.lineTo(cp.x + 2, cp.y - 26);
+      ctx.closePath();
+      ctx.fill();
+      if (cp.active) {
+        ctx.fillStyle = "rgba(94, 234, 212, 0.24)";
+        ctx.beginPath();
+        ctx.arc(cp.x + 6, cp.y - 34, 14, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   function drawTokens() {
     for (const t of tokens) {
       if (t.collected) continue;
@@ -1358,6 +1401,7 @@
     drawDirectCurrentCircuit();
     drawBrushContacts();
     drawRotors();
+    drawCheckpoints();
     drawTokens();
     drawCrystals();
     drawPlayer();
