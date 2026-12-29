@@ -18,6 +18,7 @@
   const btnTiming = document.getElementById("btn-timing");
   const btnBridge = document.getElementById("btn-bridge");
   const btnBroken = document.getElementById("btn-broken");
+  const btnExpert = document.getElementById("btn-expert");
   const btnResume = document.getElementById("btn-resume");
   const btnRestart = document.getElementById("btn-restart");
 
@@ -90,7 +91,7 @@
 
   function activePlatforms() {
     if (mode === "bridge") return bridgePlatforms;
-    if (mode === "broken") return brokenPlatforms;
+    if (mode === "broken" || mode === "expert") return brokenPlatforms;
     return platforms;
   }
 
@@ -350,7 +351,7 @@
       spawnCrystalOnPlatform(bridgePlatforms[5]);
       spawnCrystalOnPlatform(bridgePlatforms[6]);
       spawnCrystalOnPlatform(bridgePlatforms[7]);
-    } else if (mode === "broken") {
+    } else if (mode === "broken" || mode === "expert") {
       // Spawn obsidian crystals & tokens along the broken obsidian pathways
       spawnCrystalOnPlatform(brokenPlatforms[1]);
       spawnCrystalOnPlatform(brokenPlatforms[3]);
@@ -366,7 +367,7 @@
 
   function updateHud() {
     hudScore.textContent = String(score);
-    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : mode === "bridge" ? "L3" : mode === "broken" ? "L4" : String(wave);
+    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : mode === "bridge" ? "L3" : mode === "broken" ? "L4" : mode === "expert" ? "EXP" : String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
     const list = activeContacts();
     if (hudContacts) {
@@ -690,11 +691,12 @@
       }
     }
 
-    // Spawn falling slag embers only in full quarry mode
+    // Spawn falling slag embers only in full quarry / challenge modes
     if (mode !== "tutorial") {
       hazardTimer -= dt;
       if (hazardTimer <= 0) {
-        const interval = Math.max(0.55, 1.55 - (wave - 1) * 0.14);
+        const baseInterval = mode === "expert" ? 0.95 : 1.55;
+        const interval = Math.max(0.42, baseInterval - (wave - 1) * 0.14);
         hazardTimer = interval;
         hazards.push({
           x: 60 + Math.random() * (W - 120),
@@ -1514,6 +1516,13 @@
   if (btnBroken) {
     btnBroken.addEventListener("click", () => {
       resetGame("broken");
+      setState("playing");
+    });
+  }
+
+  if (btnExpert) {
+    btnExpert.addEventListener("click", () => {
+      resetGame("expert");
       setState("playing");
     });
   }
