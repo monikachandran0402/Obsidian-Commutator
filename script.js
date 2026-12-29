@@ -16,6 +16,7 @@
   const btnStart = document.getElementById("btn-start");
   const btnTutorial = document.getElementById("btn-tutorial");
   const btnTiming = document.getElementById("btn-timing");
+  const btnBridge = document.getElementById("btn-bridge");
   const btnResume = document.getElementById("btn-resume");
   const btnRestart = document.getElementById("btn-restart");
 
@@ -26,7 +27,7 @@
 
   const keys = Object.create(null);
   let state = "title"; // "title" | "playing" | "paused" | "gameover"
-  let mode = "quarry"; // "quarry" | "tutorial" | "timing"
+  let mode = "quarry"; // "quarry" | "tutorial" | "timing" | "bridge"
   let syncTimer = 0; // cycles every 5s in timing mode (0-3.5s normal, 3.5-5s surge)
   let inSurge = false;
   let tutorialStep = 0; // 0: move, 1: jump, 2: flip contact, 3: mine crystal, 4: done
@@ -52,6 +53,23 @@
     { x: 580, y: 212, w: 170, h: 22, kind: "obsidian" }
   ];
 
+  // Bridge level: segmented bridge with missing platform gaps for jumping challenges
+  const bridgePlatforms = [
+    { x: 30, y: 428, w: 170, h: 38, kind: "floor" },
+    { x: 265, y: 428, w: 120, h: 24, kind: "obsidian" },
+    { x: 455, y: 428, w: 115, h: 24, kind: "ledge" },
+    { x: 640, y: 428, w: 120, h: 24, kind: "obsidian" },
+    { x: 825, y: 428, w: 105, h: 38, kind: "floor" },
+    { x: 185, y: 318, w: 120, h: 20, kind: "obsidian" },
+    { x: 420, y: 278, w: 130, h: 20, kind: "obsidian" },
+    { x: 660, y: 318, w: 120, h: 20, kind: "obsidian" }
+  ];
+
+  function activePlatforms() {
+    return mode === "bridge" ? bridgePlatforms : platforms;
+  }
+
+  let tokens = [];
   // Rotating mechanical quarry rotors with distinct speeds & directions
   const rotors = [
     { x: 200, y: 386, r: 28, blades: 4, angle: 0, speed: 1.4, currentSpeed: 1.4, label: "SLOW" },
@@ -221,6 +239,7 @@
     hazards = [];
     particles = [];
     crystals = [];
+    tokens = [];
 
     tutorialStep = 0;
     tutMoved = false;
@@ -259,6 +278,19 @@
         pulse: 0,
         hitFlash: 0
       });
+    } else if (mode === "bridge") {
+      // Spawn lightweight collectible tokens across the missing-bridge gaps
+      const tokenCoords = [
+        [232, 365], [325, 370], [420, 355], [512, 370], [605, 355],
+        [700, 370], [790, 365], [245, 270], [485, 232], [720, 270]
+      ];
+      tokens = tokenCoords.map(([x, y], i) => ({
+        x, y, r: 9, bob: i * 0.7, collected: false
+      }));
+      // Spawn obsidian crystals on the upper stepping stones
+      spawnCrystalOnPlatform(bridgePlatforms[5]);
+      spawnCrystalOnPlatform(bridgePlatforms[6]);
+      spawnCrystalOnPlatform(bridgePlatforms[7]);
     } else {
       populateCrystals(5);
     }
@@ -267,7 +299,7 @@
 
   function updateHud() {
     hudScore.textContent = String(score);
-    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : String(wave);
+    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : mode === "bridge" ? "L3" : String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
     const list = activeContacts();
     if (hudContacts) {
@@ -486,7 +518,7 @@
 
     player.grounded = false;
     if (player.vy >= 0) {
-      for (const plat of platforms) {
+      for (const plat of activePlatforms()) {
         if (plat.kind !== "floor" && dropThroughTimer > 0) continue;
         const withinX = player.x + player.w > plat.x + 3 && player.x < plat.x + plat.w - 3;
         if (withinX && prevBottom <= plat.y + 10 && player.y + player.h >= plat.y) {
@@ -546,6 +578,18 @@
       if (h.y > LAVA_Y + 8) {
         spawnLavaSpark(h.x, LAVA_Y);
         hazards.splice(i, 1);
+      }
+    }
+
+    // Collect lightweight tokens on contact
+    for (const t of tokens) {
+      if (t.collected) continue;
+      const ty = t.y + Math.sin(worldTime * 4 + t.bob) * 5;
+      if (Math.hypot(t.x - pcx, ty - pcy) < t.r + 20) {
+        t.collected = true;
+        score += 5;
+        spawnGlassBurst(t.x, ty, "cyan", 8);
+        updateHud();
       }
     }
 
@@ -627,7 +671,7 @@
   }
 
   function drawPlatforms() {
-    for (const p of platforms) {
+    for (const p of activePlatforms()) {
       // Base basalt slab
       ctx.fillStyle = p.kind === "obsidian" ? "#1c1f2e" : "#221a1d";
       ctx.fillRect(p.x, p.y, p.w, p.h);
@@ -820,6 +864,31 @@
       ctx.arc(0, 0, 4, 0, Math.PI * 2);
       ctx.fill();
 
+      ctx.restore();
+    }
+  }
+
+  function drawTokens() {
+    for (const t of tokens) {
+      if (t.collected) continue;
+      const ty = t.y + Math.sin(worldTime * 4 + t.bob) * 5;
+      ctx.save();
+      ctx.fillStyle = "rgba(255, 209, 102, 0.25)";
+      ctx.beginPath();
+      ctx.arc(t.x, ty, t.r + 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffd166";
+      ctx.strokeStyle = "#fff8dc";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(t.x, ty - t.r);
+      ctx.lineTo(t.x + t.r * 0.78, ty);
+      ctx.lineTo(t.x, ty + t.r);
+      ctx.lineTo(t.x - t.r * 0.78, ty);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
   }
@@ -1038,6 +1107,7 @@
     drawDirectCurrentCircuit();
     drawBrushContacts();
     drawRotors();
+    drawTokens();
     drawCrystals();
     drawPlayer();
     drawHazards();
@@ -1121,6 +1191,13 @@
   if (btnTiming) {
     btnTiming.addEventListener("click", () => {
       resetGame("timing");
+      setState("playing");
+    });
+  }
+
+  if (btnBridge) {
+    btnBridge.addEventListener("click", () => {
+      resetGame("bridge");
       setState("playing");
     });
   }
