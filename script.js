@@ -14,6 +14,7 @@
   const overlayGameOver = document.getElementById("overlay-gameover");
 
   const btnStart = document.getElementById("btn-start");
+  const btnTutorial = document.getElementById("btn-tutorial");
   const btnResume = document.getElementById("btn-resume");
   const btnRestart = document.getElementById("btn-restart");
 
@@ -24,6 +25,12 @@
 
   const keys = Object.create(null);
   let state = "title"; // "title" | "playing" | "paused" | "gameover"
+  let mode = "quarry"; // "quarry" | "tutorial"
+  let tutorialStep = 0; // 0: move, 1: jump, 2: flip contact, 3: mine crystal, 4: done
+  let tutMoved = false;
+  let tutJumped = false;
+  let tutFlipped = false;
+  let tutMined = false;
   let score = 0;
   let wave = 1;
   let lastTime = 0;
@@ -184,7 +191,24 @@
     }
   }
 
-  function resetGame() {
+  // Active helpers so tutorial uses 1 rotor + 1 brush contact, full quarry uses 3
+  function activeRotors() {
+    return mode === "tutorial" ? [rotors[1]] : rotors;
+  }
+
+  function activeContacts() {
+    return mode === "tutorial" ? [contacts[1]] : contacts;
+  }
+
+  function activeDcNodes() {
+    if (mode === "tutorial") {
+      return [dcNodes[0], dcNodes[2], dcNodes[4]];
+    }
+    return dcNodes;
+  }
+
+  function resetGame(nextMode = "quarry") {
+    mode = nextMode;
     score = 0;
     wave = 1;
     hazardTimer = 1.6;
@@ -192,7 +216,13 @@
     particles = [];
     crystals = [];
 
-    player.x = W / 2 - player.w / 2;
+    tutorialStep = 0;
+    tutMoved = false;
+    tutJumped = false;
+    tutFlipped = false;
+    tutMined = false;
+
+    player.x = mode === "tutorial" ? 180 : W / 2 - player.w / 2;
     player.y = 360;
     player.vx = 0;
     player.vy = 0;
@@ -209,20 +239,35 @@
     for (const c of contacts) c.connected = true;
     for (const r of rotors) r.currentSpeed = r.speed;
 
-    populateCrystals(5);
+    if (mode === "tutorial") {
+      crystals.push({
+        x: 700,
+        y: 428,
+        h: 44,
+        w: 24,
+        hp: 1,
+        maxHp: 1,
+        hue: "cyan",
+        pulse: 0,
+        hitFlash: 0
+      });
+    } else {
+      populateCrystals(5);
+    }
     updateHud();
   }
 
   function updateHud() {
     hudScore.textContent = String(score);
-    hudWave.textContent = String(wave);
+    hudWave.textContent = mode === "tutorial" ? "TUT" : String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
+    const list = activeContacts();
     if (hudContacts) {
-      const onCount = contacts.filter((c) => c.connected).length;
-      hudContacts.textContent = `${onCount}/${contacts.length} ON`;
-      hudContacts.style.color = onCount === contacts.length ? "#7be0ff" : onCount === 0 ? "#ff6b2b" : "#ffd166";
+      const onCount = list.filter((c) => c.connected).length;
+      hudContacts.textContent = `${onCount}/${list.length} ON`;
+      hudContacts.style.color = onCount === list.length ? "#7be0ff" : onCount === 0 ? "#ff6b2b" : "#ffd166";
     }
-    dcActive = contacts.every((c) => c.connected);
+    dcActive = list.every((c) => c.connected);
     if (hudDc) {
       hudDc.textContent = dcActive ? "ACTIVE" : "HALTED";
       hudDc.style.color = dcActive ? "#5eead4" : "#ff6b2b";
@@ -232,7 +277,11 @@
   function flipContact(index) {
     const contact = contacts[index];
     if (!contact) return;
+    if (mode === "tutorial" && index !== 1) return;
     contact.connected = !contact.connected;
+    if (mode === "tutorial" && index === 1) {
+      tutFlipped = true;
+    }
     const rotor = rotors[contact.rotorIndex];
     spawnLavaSpark(contact.x + contact.w / 2, contact.y + contact.h / 2);
     if (rotor && contact.connected) {
@@ -275,7 +324,11 @@
           wave = 1 + Math.floor(score / 60);
           spawnGlassBurst(c.x, c.y - c.h * 0.5, c.hue, 16);
           crystals.splice(i, 1);
-          populateCrystals(Math.min(7, 4 + Math.floor(wave / 2)));
+          if (mode === "tutorial") {
+            tutMined = true;
+          } else {
+            populateCrystals(Math.min(7, 4 + Math.floor(wave / 2)));
+          }
           updateHud();
         }
         break;
@@ -327,15 +380,15 @@
     }
 
     // Advance direct current pulse animation only when circuit is valid
-    dcActive = contacts.every((c) => c.connected);
+    dcActive = activeContacts().every((c) => c.connected);
     if (dcActive) {
       dcFlowOffset = (dcFlowOffset + dt * 95) % 40;
     }
 
     // Rotate mechanical rotors smoothly based on their brush contact state
-    for (let i = 0; i < rotors.length; i++) {
-      const r = rotors[i];
-      const linked = contacts.find((c) => c.rotorIndex === i);
+    for (const r of activeRotors()) {
+      const idx = rotors.indexOf(r);
+      const linked = contacts.find((c) => c.rotorIndex === idx);
       const targetSpeed = linked && !linked.connected ? 0 : r.speed;
       r.currentSpeed += (targetSpeed - r.currentSpeed) * Math.min(1, dt * 6);
       r.angle += r.currentSpeed * dt;
@@ -358,7 +411,10 @@
     } else if (player.vx > targetVx) {
       player.vx = Math.max(targetVx, player.vx - accel * dt);
     }
-    if (move !== 0) player.facing = move;
+    if (move !== 0) {
+      player.facing = move;
+      if (mode === "tutorial") tutMoved = true;
+    }
 
     // Drop through elevated one-way ledges with S / ArrowDown
     if (dropThroughTimer > 0) dropThroughTimer = Math.max(0, dropThroughTimer - dt);
@@ -383,6 +439,7 @@
         player.grounded = false;
         player.coyoteTimer = 0;
         jumpBufferTimer = 0;
+        if (mode === "tutorial") tutJumped = true;
       }
     }
 
@@ -430,17 +487,27 @@
       player.vy = -220;
     }
 
-    // Spawn falling slag embers
-    hazardTimer -= dt;
-    if (hazardTimer <= 0) {
-      const interval = Math.max(0.55, 1.55 - (wave - 1) * 0.14);
-      hazardTimer = interval;
-      hazards.push({
-        x: 60 + Math.random() * (W - 120),
-        y: -18,
-        r: 9 + Math.random() * 5,
-        vy: 190 + wave * 28 + Math.random() * 70
-      });
+    // Spawn falling slag embers only in full quarry mode
+    if (mode !== "tutorial") {
+      hazardTimer -= dt;
+      if (hazardTimer <= 0) {
+        const interval = Math.max(0.55, 1.55 - (wave - 1) * 0.14);
+        hazardTimer = interval;
+        hazards.push({
+          x: 60 + Math.random() * (W - 120),
+          y: -18,
+          r: 9 + Math.random() * 5,
+          vy: 190 + wave * 28 + Math.random() * 70
+        });
+      }
+    }
+
+    // Track beginner tutorial step progression
+    if (mode === "tutorial") {
+      if (tutorialStep === 0 && tutMoved) tutorialStep = 1;
+      else if (tutorialStep === 1 && tutJumped) tutorialStep = 2;
+      else if (tutorialStep === 2 && tutFlipped) tutorialStep = 3;
+      else if (tutorialStep === 3 && tutMined) tutorialStep = 4;
     }
 
     for (let i = hazards.length - 1; i >= 0; i--) {
@@ -466,7 +533,7 @@
     // Mechanical rotor interactions (knockback, sparks & damage)
     const pcx = player.x + player.w / 2;
     const pcy = player.y + player.h / 2;
-    for (const r of rotors) {
+    for (const r of activeRotors()) {
       if (Math.abs(r.currentSpeed) < 0.25) continue;
       const dx = pcx - r.x;
       const dy = pcy - r.y;
@@ -570,15 +637,18 @@
   }
 
   function drawDirectCurrentCircuit() {
+    const nodes = activeDcNodes();
+    const list = activeContacts();
+
     // Draw series DC bus segments between consecutive electrical nodes
-    for (let i = 0; i < dcNodes.length - 1; i++) {
-      const a = dcNodes[i];
-      const b = dcNodes[i + 1];
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = nodes[i];
+      const b = nodes[i + 1];
       const segPowered =
         dcActive ||
-        (i === 0) ||
-        (i === 1 && contacts[0].connected) ||
-        (i === 2 && contacts[0].connected && contacts[1].connected);
+        i === 0 ||
+        (mode === "quarry" && i === 1 && list[0].connected) ||
+        (mode === "quarry" && i === 2 && list[0].connected && list[1].connected);
 
       ctx.save();
       ctx.beginPath();
@@ -600,7 +670,7 @@
     }
 
     // Draw DC source (+) and sink (−) terminal nodes
-    for (const node of dcNodes) {
+    for (const node of nodes) {
       if (node.kind !== "source" && node.kind !== "sink") continue;
       const energized = node.kind === "source" || dcActive;
       ctx.save();
@@ -627,7 +697,7 @@
   }
 
   function drawBrushContacts() {
-    for (const c of contacts) {
+    for (const c of activeContacts()) {
       const r = rotors[c.rotorIndex];
       const cx = c.x + c.w / 2;
       const cy = c.y + c.h / 2;
@@ -684,7 +754,7 @@
   }
 
   function drawRotors() {
-    for (const r of rotors) {
+    for (const r of activeRotors()) {
       ctx.save();
       ctx.translate(r.x, r.y);
 
@@ -891,6 +961,32 @@
     }
   }
 
+  function drawTutorialBanner() {
+    if (mode !== "tutorial" || state !== "playing") return;
+    const messages = [
+      "Step 1/4: Move left & right using A / D or ← / →",
+      "Step 2/4: Press W / ↑ / Space to jump over ledges",
+      "Step 3/4: Flip brush contact [2] (key 2 or click) to halt DC & stop the rotor",
+      "Step 4/4: Walk up to the cyan obsidian glass and press J or click to mine it",
+      "Tutorial Complete! Press Enter to enter the full Quarry"
+    ];
+    const msg = messages[tutorialStep] || messages[0];
+
+    ctx.save();
+    ctx.fillStyle = "rgba(18, 13, 18, 0.86)";
+    ctx.strokeStyle = tutorialStep === 4 ? "#5eead4" : "#ffd166";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(W / 2 - 270, 18, 540, 40);
+    ctx.strokeRect(W / 2 - 270, 18, 540, 40);
+
+    ctx.font = "600 14px 'Segoe UI', sans-serif";
+    ctx.fillStyle = tutorialStep === 4 ? "#7be0ff" : "#fff5e6";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(msg, W / 2, 38);
+    ctx.restore();
+  }
+
   function render() {
     ctx.save();
     if (shakeTime > 0) {
@@ -909,6 +1005,7 @@
     drawHazards();
     drawParticles();
     drawLavaPool();
+    drawTutorialBanner();
     ctx.restore();
   }
 
@@ -932,6 +1029,10 @@
     if (e.code === "Digit1") flipContact(0);
     if (e.code === "Digit2") flipContact(1);
     if (e.code === "Digit3") flipContact(2);
+    if (e.code === "Enter" && mode === "tutorial" && tutorialStep === 4) {
+      resetGame("quarry");
+      setState("playing");
+    }
     if (e.code === "KeyP" && (state === "playing" || state === "paused")) {
       setState(state === "playing" ? "paused" : "playing");
     }
@@ -954,8 +1055,9 @@
     const mx = ((e.clientX - rect.left) / rect.width) * W;
     const my = ((e.clientY - rect.top) / rect.height) * H;
 
-    // Check if player clicked any brush contact switch
+    // Check if player clicked any active brush contact switch
     for (let i = 0; i < contacts.length; i++) {
+      if (mode === "tutorial" && i !== 1) continue;
       const c = contacts[i];
       if (mx >= c.x - 6 && mx <= c.x + c.w + 6 && my >= c.y - 6 && my <= c.y + c.h + 18) {
         flipContact(i);
@@ -967,16 +1069,23 @@
   });
 
   btnStart.addEventListener("click", () => {
-    resetGame();
+    resetGame("quarry");
     setState("playing");
   });
+
+  if (btnTutorial) {
+    btnTutorial.addEventListener("click", () => {
+      resetGame("tutorial");
+      setState("playing");
+    });
+  }
 
   btnResume.addEventListener("click", () => {
     setState("playing");
   });
 
   btnRestart.addEventListener("click", () => {
-    resetGame();
+    resetGame(mode);
     setState("playing");
   });
 
