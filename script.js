@@ -47,7 +47,7 @@
   const platforms = [
     { x: 40, y: 428, w: 880, h: 46, kind: "floor" },
     { x: 95, y: 332, w: 210, h: 24, kind: "ledge" },
-    { x: 375, y: 295, w: 210, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 375, y: 295, w: 210, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false, baseX: 375, moveAmp: 58, moveSpeed: 1.35, phase: 0, dx: 0 },
     { x: 655, y: 332, w: 210, h: 24, kind: "ledge" },
     { x: 210, y: 212, w: 170, h: 22, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
     { x: 580, y: 212, w: 170, h: 22, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false }
@@ -61,7 +61,7 @@
     { x: 640, y: 428, w: 120, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
     { x: 825, y: 428, w: 105, h: 38, kind: "floor" },
     { x: 185, y: 318, w: 120, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
-    { x: 420, y: 278, w: 130, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 420, y: 278, w: 130, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false, baseX: 420, moveAmp: 75, moveSpeed: 1.6, phase: 1.2, dx: 0 },
     { x: 660, y: 318, w: 120, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false }
   ];
 
@@ -486,6 +486,15 @@
       inSurge = false;
     }
 
+    // Update moving platforms (smooth horizontal oscillation)
+    for (const plat of activePlatforms()) {
+      if (plat.moveAmp) {
+        const nextX = plat.baseX + Math.sin(worldTime * plat.moveSpeed + plat.phase) * plat.moveAmp;
+        plat.dx = nextX - plat.x;
+        plat.x = nextX;
+      }
+    }
+
     // Rotate mechanical rotors smoothly based on their brush contact state
     for (const r of activeRotors()) {
       const idx = rotors.indexOf(r);
@@ -577,6 +586,10 @@
           player.y = plat.y - player.h;
           player.vy = 0;
           player.grounded = true;
+          // Carry player smoothly with moving platforms
+          if (plat.dx) {
+            player.x = Math.max(16, Math.min(W - 16 - player.w, player.x + plat.dx));
+          }
           // Trigger temporary collapse shake when standing on obsidian glass
           if (plat.collapsible && mode !== "tutorial" && plat.shake === 0) {
             plat.shake = 0.85;
@@ -1256,6 +1269,15 @@
     if (e.code === "Digit1") flipContact(0);
     if (e.code === "Digit2") flipContact(1);
     if (e.code === "Digit3") flipContact(2);
+    // Synchronized brush flip for the two independent rotor systems (System A: [1], System B: [3])
+    if (e.code === "KeyQ") {
+      if (mode === "tutorial") {
+        flipContact(1);
+      } else {
+        flipContact(0);
+        flipContact(2);
+      }
+    }
     if (e.code === "Enter" && mode === "tutorial" && tutorialStep === 4) {
       resetGame("quarry");
       setState("playing");
