@@ -120,6 +120,7 @@
 
   let dcActive = true;
   let dcFlowOffset = 0;
+  let currentLevel = 1; // 0.0 to 1.0 smoothed for current meter readout
 
   // Periodic wind gust state (pushes lightweight tokens & nudges player)
   let windCycle = 0;
@@ -480,6 +481,8 @@
 
     // Advance direct current pulse animation only when circuit is valid
     dcActive = activeContacts().every((c) => c.connected);
+    const targetCurrent = dcActive ? (inSurge ? 1.0 : 0.88) : 0;
+    currentLevel += (targetCurrent - currentLevel) * Math.min(1, dt * 4.5);
     if (dcActive) {
       dcFlowOffset = (dcFlowOffset + dt * 95) % 40;
     }
@@ -1208,6 +1211,41 @@
     }
   }
 
+  function drawCurrentMeter() {
+    const mx = W - 154;
+    const my = 16;
+    const mw = 138;
+    const mh = 44;
+    const amps = (currentLevel * 5.0).toFixed(1);
+
+    ctx.save();
+    ctx.fillStyle = "rgba(18, 13, 18, 0.84)";
+    ctx.strokeStyle = dcActive ? "#5eead4" : "#ff6b2b";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeRect(mx, my, mw, mh);
+
+    ctx.font = "700 10px 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#b09d93";
+    ctx.textAlign = "left";
+    ctx.fillText("DC CURRENT", mx + 10, my + 14);
+
+    ctx.font = "700 12px 'Segoe UI', sans-serif";
+    ctx.fillStyle = dcActive ? "#ffd166" : "#ff8a65";
+    ctx.textAlign = "right";
+    ctx.fillText(`${amps} A`, mx + mw - 10, my + 14);
+
+    // Bar gauge track
+    ctx.fillStyle = "#2b1f22";
+    ctx.fillRect(mx + 10, my + 24, mw - 20, 10);
+
+    // Bar gauge fill
+    const fillW = Math.max(0, (mw - 20) * currentLevel);
+    ctx.fillStyle = dcActive ? (inSurge ? "#ff6b2b" : "#5eead4") : "#ff6b2b";
+    ctx.fillRect(mx + 10, my + 24, fillW, 10);
+    ctx.restore();
+  }
+
   function drawWindGusts() {
     if (!windActive) return;
     ctx.save();
@@ -1327,6 +1365,7 @@
     drawParticles();
     drawLavaPool();
     drawWindGusts();
+    drawCurrentMeter();
     drawTutorialBanner();
     ctx.restore();
   }
