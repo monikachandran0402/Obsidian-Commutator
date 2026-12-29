@@ -15,6 +15,7 @@
 
   const btnStart = document.getElementById("btn-start");
   const btnTutorial = document.getElementById("btn-tutorial");
+  const btnTiming = document.getElementById("btn-timing");
   const btnResume = document.getElementById("btn-resume");
   const btnRestart = document.getElementById("btn-restart");
 
@@ -25,7 +26,9 @@
 
   const keys = Object.create(null);
   let state = "title"; // "title" | "playing" | "paused" | "gameover"
-  let mode = "quarry"; // "quarry" | "tutorial"
+  let mode = "quarry"; // "quarry" | "tutorial" | "timing"
+  let syncTimer = 0; // cycles every 5s in timing mode (0-3.5s normal, 3.5-5s surge)
+  let inSurge = false;
   let tutorialStep = 0; // 0: move, 1: jump, 2: flip contact, 3: mine crystal, 4: done
   let tutMoved = false;
   let tutJumped = false;
@@ -191,19 +194,22 @@
     }
   }
 
-  // Active helpers so tutorial uses 1 rotor + 1 brush contact, full quarry uses 3
+  // Active helpers: tutorial (1 rotor/contact), timing (2 rotors/contacts), quarry (3)
   function activeRotors() {
-    return mode === "tutorial" ? [rotors[1]] : rotors;
+    if (mode === "tutorial") return [rotors[1]];
+    if (mode === "timing") return [rotors[0], rotors[2]];
+    return rotors;
   }
 
   function activeContacts() {
-    return mode === "tutorial" ? [contacts[1]] : contacts;
+    if (mode === "tutorial") return [contacts[1]];
+    if (mode === "timing") return [contacts[0], contacts[2]];
+    return contacts;
   }
 
   function activeDcNodes() {
-    if (mode === "tutorial") {
-      return [dcNodes[0], dcNodes[2], dcNodes[4]];
-    }
+    if (mode === "tutorial") return [dcNodes[0], dcNodes[2], dcNodes[4]];
+    if (mode === "timing") return [dcNodes[0], dcNodes[1], dcNodes[3], dcNodes[4]];
     return dcNodes;
   }
 
@@ -221,6 +227,8 @@
     tutJumped = false;
     tutFlipped = false;
     tutMined = false;
+    syncTimer = 0;
+    inSurge = false;
 
     player.x = mode === "tutorial" ? 180 : W / 2 - player.w / 2;
     player.y = 360;
@@ -259,7 +267,7 @@
 
   function updateHud() {
     hudScore.textContent = String(score);
-    hudWave.textContent = mode === "tutorial" ? "TUT" : String(wave);
+    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
     const list = activeContacts();
     if (hudContacts) {
@@ -278,6 +286,7 @@
     const contact = contacts[index];
     if (!contact) return;
     if (mode === "tutorial" && index !== 1) return;
+    if (mode === "timing" && index === 1) return;
     contact.connected = !contact.connected;
     if (mode === "tutorial" && index === 1) {
       tutFlipped = true;
@@ -320,7 +329,8 @@
         shakeTime = 0.08;
 
         if (c.hp <= 0) {
-          score += 10;
+          const bonus = mode === "timing" && dcActive ? 20 : 10;
+          score += bonus;
           wave = 1 + Math.floor(score / 60);
           spawnGlassBurst(c.x, c.y - c.h * 0.5, c.hue, 16);
           crystals.splice(i, 1);
@@ -385,11 +395,20 @@
       dcFlowOffset = (dcFlowOffset + dt * 95) % 40;
     }
 
+    // Timing mode surge cycle (gentle difficulty bump)
+    if (mode === "timing" && state === "playing") {
+      syncTimer = (syncTimer + dt) % 5.0;
+      inSurge = syncTimer >= 3.5;
+    } else {
+      inSurge = false;
+    }
+
     // Rotate mechanical rotors smoothly based on their brush contact state
     for (const r of activeRotors()) {
       const idx = rotors.indexOf(r);
       const linked = contacts.find((c) => c.rotorIndex === idx);
-      const targetSpeed = linked && !linked.connected ? 0 : r.speed;
+      const speedMult = mode === "timing" && inSurge ? 1.28 : 1;
+      const targetSpeed = linked && !linked.connected ? 0 : r.speed * speedMult;
       r.currentSpeed += (targetSpeed - r.currentSpeed) * Math.min(1, dt * 6);
       r.angle += r.currentSpeed * dt;
     }
@@ -962,7 +981,26 @@
   }
 
   function drawTutorialBanner() {
-    if (mode !== "tutorial" || state !== "playing") return;
+    if (state !== "playing") return;
+    if (mode === "timing") {
+      ctx.save();
+      ctx.fillStyle = "rgba(18, 13, 18, 0.84)";
+      ctx.strokeStyle = inSurge ? "#ff6b2b" : "#5eead4";
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(W / 2 - 220, 18, 440, 36);
+      ctx.strokeRect(W / 2 - 220, 18, 440, 36);
+      ctx.font = "600 13px 'Segoe UI', sans-serif";
+      ctx.fillStyle = inSurge ? "#ff8a65" : "#7be0ff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const label = inSurge
+        ? "SURGE! Rotors sped up — flip [1] or [3] to stay safe"
+        : "TIMING: Keep [1] & [3] ON for 2× DC shard bonus";
+      ctx.fillText(label, W / 2, 36);
+      ctx.restore();
+      return;
+    }
+    if (mode !== "tutorial") return;
     const messages = [
       "Step 1/4: Move left & right using A / D or ← / →",
       "Step 2/4: Press W / ↑ / Space to jump over ledges",
@@ -1076,6 +1114,13 @@
   if (btnTutorial) {
     btnTutorial.addEventListener("click", () => {
       resetGame("tutorial");
+      setState("playing");
+    });
+  }
+
+  if (btnTiming) {
+    btnTiming.addEventListener("click", () => {
+      resetGame("timing");
       setState("playing");
     });
   }
