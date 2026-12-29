@@ -17,6 +17,7 @@
   const btnTutorial = document.getElementById("btn-tutorial");
   const btnTiming = document.getElementById("btn-timing");
   const btnBridge = document.getElementById("btn-bridge");
+  const btnBroken = document.getElementById("btn-broken");
   const btnResume = document.getElementById("btn-resume");
   const btnRestart = document.getElementById("btn-restart");
 
@@ -27,7 +28,7 @@
 
   const keys = Object.create(null);
   let state = "title"; // "title" | "playing" | "paused" | "gameover"
-  let mode = "quarry"; // "quarry" | "tutorial" | "timing" | "bridge"
+  let mode = "quarry"; // "quarry" | "tutorial" | "timing" | "bridge" | "broken"
   let syncTimer = 0; // cycles every 5s in timing mode (0-3.5s normal, 3.5-5s surge)
   let inSurge = false;
   let tutorialStep = 0; // 0: move, 1: jump, 2: flip contact, 3: mine crystal, 4: done
@@ -65,8 +66,32 @@
     { x: 660, y: 318, w: 120, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false }
   ];
 
+  // Broken obsidian level: staggered narrow ledges, moving & collapsible
+  const brokenPlatforms = [
+    { x: 28, y: 428, w: 120, h: 36, kind: "floor" },
+    { x: 215, y: 392, w: 98, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 380, y: 330, w: 105, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false, baseX: 380, moveAmp: 48, moveSpeed: 1.8, phase: 0, dx: 0 },
+    { x: 560, y: 392, w: 96, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 735, y: 330, w: 102, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false, baseX: 735, moveAmp: 42, moveSpeed: 2.0, phase: 2.0, dx: 0 },
+    { x: 165, y: 245, w: 92, h: 18, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 465, y: 215, w: 110, h: 18, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false, baseX: 465, moveAmp: 60, moveSpeed: 1.5, phase: 0.7, dx: 0 },
+    { x: 830, y: 428, w: 102, h: 36, kind: "floor" }
+  ];
+
+  // Four-node electrical bus layout used in Broken Obsidian level
+  const brokenDcNodes = [
+    { x: 48, y: 495, label: "+", kind: "source" },
+    { x: 225, y: 495, label: "N1" },
+    { x: 405, y: 495, label: "N2" },
+    { x: 585, y: 495, label: "N3" },
+    { x: 765, y: 495, label: "N4" },
+    { x: 912, y: 495, label: "−", kind: "sink" }
+  ];
+
   function activePlatforms() {
-    return mode === "bridge" ? bridgePlatforms : platforms;
+    if (mode === "bridge") return bridgePlatforms;
+    if (mode === "broken") return brokenPlatforms;
+    return platforms;
   }
 
   let tokens = [];
@@ -239,6 +264,7 @@
   function activeDcNodes() {
     if (mode === "tutorial") return [dcNodes[0], dcNodes[2], dcNodes[4]];
     if (mode === "timing") return [dcNodes[0], dcNodes[1], dcNodes[3], dcNodes[4]];
+    if (mode === "broken") return brokenDcNodes;
     return dcNodes;
   }
 
@@ -285,6 +311,9 @@
     for (const p of bridgePlatforms) {
       if (p.collapsible) { p.collapsed = false; p.shake = 0; p.respawn = 0; }
     }
+    for (const p of brokenPlatforms) {
+      if (p.collapsible) { p.collapsed = false; p.shake = 0; p.respawn = 0; }
+    }
 
     if (mode === "tutorial") {
       crystals.push({
@@ -311,6 +340,14 @@
       spawnCrystalOnPlatform(bridgePlatforms[5]);
       spawnCrystalOnPlatform(bridgePlatforms[6]);
       spawnCrystalOnPlatform(bridgePlatforms[7]);
+    } else if (mode === "broken") {
+      // Spawn obsidian crystals & tokens along the broken obsidian pathways
+      spawnCrystalOnPlatform(brokenPlatforms[1]);
+      spawnCrystalOnPlatform(brokenPlatforms[3]);
+      spawnCrystalOnPlatform(brokenPlatforms[5]);
+      tokens = [
+        [264, 345], [432, 280], [608, 345], [786, 280], [520, 170]
+      ].map(([x, y], i) => ({ x, y, r: 9, bob: i * 0.9, collected: false }));
     } else {
       populateCrystals(5);
     }
@@ -319,7 +356,7 @@
 
   function updateHud() {
     hudScore.textContent = String(score);
-    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : mode === "bridge" ? "L3" : String(wave);
+    hudWave.textContent = mode === "tutorial" ? "TUT" : mode === "timing" ? "L2" : mode === "bridge" ? "L3" : mode === "broken" ? "L4" : String(wave);
     hudHealth.textContent = "♦ ".repeat(Math.max(0, player.health)).trim() || "—";
     const list = activeContacts();
     if (hudContacts) {
@@ -1339,6 +1376,13 @@
   if (btnBridge) {
     btnBridge.addEventListener("click", () => {
       resetGame("bridge");
+      setState("playing");
+    });
+  }
+
+  if (btnBroken) {
+    btnBroken.addEventListener("click", () => {
+      resetGame("broken");
       setState("playing");
     });
   }
