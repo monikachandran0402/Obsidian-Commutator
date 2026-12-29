@@ -719,6 +719,39 @@
       }
     }
 
+    // Magnetic attraction (ON) / repulsion (OFF) forces from rotating machinery
+    for (const r of activeRotors()) {
+      const idx = rotors.indexOf(r);
+      const linked = contacts.find((c) => c.rotorIndex === idx);
+      const attract = !linked || linked.connected;
+      const forceSign = attract ? 1 : -1;
+      const range = r.r + 125;
+
+      // Apply force to lightweight collectible tokens
+      for (const t of tokens) {
+        if (t.collected) continue;
+        const dx = r.x - t.x;
+        const dy = r.y - t.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 14 && dist < range) {
+          const strength = (1 - dist / range) * 65 * forceSign;
+          t.x = Math.max(40, Math.min(W - 40, t.x + (dx / dist) * strength * dt));
+          t.y = Math.max(60, Math.min(LAVA_Y - 24, t.y + (dy / dist) * strength * dt));
+        }
+      }
+
+      // Gently nudge player when close to active attraction/repulsion field
+      if (state === "playing" && mode !== "tutorial") {
+        const pdx = r.x - pcx;
+        const pdy = r.y - pcy;
+        const pdist = Math.hypot(pdx, pdy);
+        if (pdist > r.r + 18 && pdist < range * 0.72) {
+          const pStrength = (1 - pdist / (range * 0.72)) * 42 * forceSign;
+          player.x = Math.max(16, Math.min(W - 16 - player.w, player.x + (pdx / pdist) * pStrength * dt));
+        }
+      }
+    }
+
     // Mechanical rotor interactions (knockback, sparks & damage)
     const pcx = player.x + player.w / 2;
     const pcy = player.y + player.h / 2;
@@ -963,7 +996,19 @@
       ctx.save();
       ctx.translate(r.x, r.y);
 
-      // Subtle dark mount ring
+      // Subtle dark mount ring + attraction (cyan) / repulsion (orange) field pulse
+      const rIdx = rotors.indexOf(r);
+      const linkedContact = contacts.find((c) => c.rotorIndex === rIdx);
+      const isAttract = !linkedContact || linkedContact.connected;
+      const pulseR = r.r + 14 + ((worldTime * 34) % 44);
+      ctx.strokeStyle = isAttract
+        ? "rgba(94, 234, 212, 0.22)"
+        : "rgba(255, 107, 43, 0.26)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
       ctx.strokeStyle = "rgba(255, 148, 87, 0.25)";
       ctx.lineWidth = 3;
       ctx.beginPath();
