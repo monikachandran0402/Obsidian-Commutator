@@ -6,6 +6,7 @@
   const hudWave = document.getElementById("hud-wave");
   const hudHealth = document.getElementById("hud-health");
   const hudContacts = document.getElementById("hud-contacts");
+  const hudDc = document.getElementById("hud-dc");
   const finalScoreEl = document.getElementById("final-score");
 
   const overlayStart = document.getElementById("overlay-start");
@@ -54,6 +55,18 @@
     { id: 1, keyLabel: "2", x: 457, y: 482, w: 46, h: 26, rotorIndex: 1, connected: true },
     { id: 2, keyLabel: "3", x: 802, y: 482, w: 46, h: 26, rotorIndex: 2, connected: true }
   ];
+
+  // Connected electrical DC nodes (series path from + Source to - Sink)
+  const dcNodes = [
+    { x: 48, y: 495, label: "+", kind: "source" },
+    { x: 135, y: 495, label: "N1", contactIndex: 0 },
+    { x: 480, y: 495, label: "N2", contactIndex: 1 },
+    { x: 825, y: 495, label: "N3", contactIndex: 2 },
+    { x: 912, y: 495, label: "−", kind: "sink" }
+  ];
+
+  let dcActive = true;
+  let dcFlowOffset = 0;
 
   // Background distant ridge points
   const farRidge = [
@@ -209,6 +222,11 @@
       hudContacts.textContent = `${onCount}/${contacts.length} ON`;
       hudContacts.style.color = onCount === contacts.length ? "#7be0ff" : onCount === 0 ? "#ff6b2b" : "#ffd166";
     }
+    dcActive = contacts.every((c) => c.connected);
+    if (hudDc) {
+      hudDc.textContent = dcActive ? "ACTIVE" : "HALTED";
+      hudDc.style.color = dcActive ? "#5eead4" : "#ff6b2b";
+    }
   }
 
   function flipContact(index) {
@@ -306,6 +324,12 @@
     for (const c of crystals) {
       c.pulse += dt * 3;
       if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt);
+    }
+
+    // Advance direct current pulse animation only when circuit is valid
+    dcActive = contacts.every((c) => c.connected);
+    if (dcActive) {
+      dcFlowOffset = (dcFlowOffset + dt * 95) % 40;
     }
 
     // Rotate mechanical rotors smoothly based on their brush contact state
@@ -542,6 +566,63 @@
       // Outline
       ctx.strokeStyle = p.kind === "obsidian" ? "#2f3d59" : "#3a2926";
       ctx.strokeRect(p.x, p.y, p.w, p.h);
+    }
+  }
+
+  function drawDirectCurrentCircuit() {
+    // Draw series DC bus segments between consecutive electrical nodes
+    for (let i = 0; i < dcNodes.length - 1; i++) {
+      const a = dcNodes[i];
+      const b = dcNodes[i + 1];
+      const segPowered =
+        dcActive ||
+        (i === 0) ||
+        (i === 1 && contacts[0].connected) ||
+        (i === 2 && contacts[0].connected && contacts[1].connected);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = segPowered ? "rgba(94, 234, 212, 0.45)" : "rgba(120, 75, 70, 0.4)";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      // Animated DC energy dashes when full circuit is complete
+      if (dcActive) {
+        ctx.strokeStyle = "#ffd166";
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([10, 30]);
+        ctx.lineDashOffset = -dcFlowOffset;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw DC source (+) and sink (−) terminal nodes
+    for (const node of dcNodes) {
+      if (node.kind !== "source" && node.kind !== "sink") continue;
+      const energized = node.kind === "source" || dcActive;
+      ctx.save();
+      ctx.fillStyle = energized ? "rgba(94, 234, 212, 0.25)" : "rgba(255, 107, 43, 0.12)";
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = energized ? "#11333b" : "#2b1717";
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = energized ? "#5eead4" : "#ff6b2b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.font = "700 13px 'Segoe UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = energized ? "#ffd166" : "#ff8a65";
+      ctx.fillText(node.label, node.x, node.y + 0.5);
+      ctx.restore();
     }
   }
 
@@ -820,6 +901,7 @@
 
     drawBackground();
     drawPlatforms();
+    drawDirectCurrentCircuit();
     drawBrushContacts();
     drawRotors();
     drawCrystals();
