@@ -27,6 +27,8 @@
   let lastTime = 0;
   let worldTime = 0;
   let shakeTime = 0;
+  let jumpBufferTimer = 0;
+  let dropThroughTimer = 0;
 
   // Quarry platforms: strictly 2D terraced basalt & volcanic glass ledges
   const platforms = [
@@ -57,10 +59,16 @@
     h: 46,
     vx: 0,
     vy: 0,
-    speed: 290,
-    jumpForce: 560,
+    speed: 310,
+    accelGround: 2400,
+    decelGround: 2600,
+    accelAir: 1650,
+    decelAir: 800,
+    jumpForce: 585,
+    fallGravityMult: 1.38,
     facing: 1,
     grounded: false,
+    coyoteTimer: 0,
     health: 3,
     invuln: 0,
     swingTimer: 0,
@@ -162,6 +170,9 @@
     player.vy = 0;
     player.facing = 1;
     player.grounded = false;
+    player.coyoteTimer = 0;
+    jumpBufferTimer = 0;
+    dropThroughTimer = 0;
     player.health = 3;
     player.invuln = 0;
     player.swingTimer = 0;
@@ -264,37 +275,77 @@
 
     if (state !== "playing") return;
 
-    // Player horizontal input
+    // Player horizontal input with smooth acceleration & air control
     let move = 0;
     if (keys.ArrowLeft || keys.KeyA) move -= 1;
     if (keys.ArrowRight || keys.KeyD) move += 1;
 
-    player.vx = move * player.speed;
+    const targetVx = move * player.speed;
+    const accel = player.grounded
+      ? (move !== 0 ? player.accelGround : player.decelGround)
+      : (move !== 0 ? player.accelAir : player.decelAir);
+
+    if (player.vx < targetVx) {
+      player.vx = Math.min(targetVx, player.vx + accel * dt);
+    } else if (player.vx > targetVx) {
+      player.vx = Math.max(targetVx, player.vx - accel * dt);
+    }
     if (move !== 0) player.facing = move;
 
-    if ((keys.Space || keys.ArrowUp || keys.KeyW) && player.grounded) {
-      player.vy = -player.jumpForce;
+    // Drop through elevated one-way ledges with S / ArrowDown
+    if (dropThroughTimer > 0) dropThroughTimer = Math.max(0, dropThroughTimer - dt);
+    if ((keys.KeyS || keys.ArrowDown) && player.grounded && player.y + player.h < 426) {
+      dropThroughTimer = 0.22;
       player.grounded = false;
+      player.coyoteTimer = 0;
+      player.y += 4;
+    }
+
+    // Coyote time & jump buffer for responsive jumping
+    if (player.grounded) {
+      player.coyoteTimer = 0.12;
+    } else {
+      player.coyoteTimer = Math.max(0, player.coyoteTimer - dt);
+    }
+
+    if (jumpBufferTimer > 0) {
+      jumpBufferTimer = Math.max(0, jumpBufferTimer - dt);
+      if (player.coyoteTimer > 0) {
+        player.vy = -player.jumpForce;
+        player.grounded = false;
+        player.coyoteTimer = 0;
+        jumpBufferTimer = 0;
+      }
     }
 
     if (player.swingTimer > 0) player.swingTimer = Math.max(0, player.swingTimer - dt);
     if (player.swingCooldown > 0) player.swingCooldown = Math.max(0, player.swingCooldown - dt);
     if (player.invuln > 0) player.invuln = Math.max(0, player.invuln - dt);
 
-    const prevBottom = player.y + player.h;
-    player.vy += GRAVITY * dt;
+    // Apply gravity (snappier on descent for crisp jump feel)
+    const gravMult = player.vy > 0 ? player.fallGravityMult : 1;
+    player.vy = Math.min(920, player.vy + GRAVITY * gravMult * dt);
+
+    // Horizontal movement & quarry boundary clamping
     player.x += player.vx * dt;
+    if (player.x < 16) {
+      player.x = 16;
+      player.vx = 0;
+    } else if (player.x + player.w > W - 16) {
+      player.x = W - 16 - player.w;
+      player.vx = 0;
+    }
+
+    // Vertical movement & platform collision detection
+    const prevBottom = player.y + player.h;
     player.y += player.vy * dt;
 
-    // Keep inside quarry walls
-    player.x = Math.max(16, Math.min(W - 16 - player.w, player.x));
-
-    // Platform collisions (one-way ledges + solid floor)
     player.grounded = false;
     if (player.vy >= 0) {
       for (const plat of platforms) {
-        const withinX = player.x + player.w > plat.x + 4 && player.x < plat.x + plat.w - 4;
-        if (withinX && prevBottom <= plat.y + 8 && player.y + player.h >= plat.y) {
+        if (plat.kind !== "floor" && dropThroughTimer > 0) continue;
+        const withinX = player.x + player.w > plat.x + 3 && player.x < plat.x + plat.w - 3;
+        if (withinX && prevBottom <= plat.y + 10 && player.y + player.h >= plat.y) {
           player.y = plat.y - player.h;
           player.vy = 0;
           player.grounded = true;
@@ -615,6 +666,10 @@
 
   // Input listeners
   window.addEventListener("keydown", (e) => {
+    const isJumpKey = e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW";
+    if (isJumpKey && !keys[e.code]) {
+      jumpBufferTimer = 0.12;
+    }
     keys[e.code] = true;
     if (e.code === "KeyJ" || e.code === "KeyE") triggerSwing();
     if (e.code === "KeyP" && (state === "playing" || state === "paused")) {
@@ -627,6 +682,11 @@
 
   window.addEventListener("keyup", (e) => {
     keys[e.code] = false;
+    const isJumpKey = e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW";
+    if (isJumpKey && player.vy < -180) {
+      // Variable jump height when releasing jump early
+      player.vy *= 0.55;
+    }
   });
 
   canvas.addEventListener("mousedown", () => {
