@@ -47,22 +47,22 @@
   const platforms = [
     { x: 40, y: 428, w: 880, h: 46, kind: "floor" },
     { x: 95, y: 332, w: 210, h: 24, kind: "ledge" },
-    { x: 375, y: 295, w: 210, h: 24, kind: "obsidian" },
+    { x: 375, y: 295, w: 210, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
     { x: 655, y: 332, w: 210, h: 24, kind: "ledge" },
-    { x: 210, y: 212, w: 170, h: 22, kind: "obsidian" },
-    { x: 580, y: 212, w: 170, h: 22, kind: "obsidian" }
+    { x: 210, y: 212, w: 170, h: 22, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 580, y: 212, w: 170, h: 22, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false }
   ];
 
   // Bridge level: segmented bridge with missing platform gaps for jumping challenges
   const bridgePlatforms = [
     { x: 30, y: 428, w: 170, h: 38, kind: "floor" },
-    { x: 265, y: 428, w: 120, h: 24, kind: "obsidian" },
+    { x: 265, y: 428, w: 120, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
     { x: 455, y: 428, w: 115, h: 24, kind: "ledge" },
-    { x: 640, y: 428, w: 120, h: 24, kind: "obsidian" },
+    { x: 640, y: 428, w: 120, h: 24, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
     { x: 825, y: 428, w: 105, h: 38, kind: "floor" },
-    { x: 185, y: 318, w: 120, h: 20, kind: "obsidian" },
-    { x: 420, y: 278, w: 130, h: 20, kind: "obsidian" },
-    { x: 660, y: 318, w: 120, h: 20, kind: "obsidian" }
+    { x: 185, y: 318, w: 120, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 420, y: 278, w: 130, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false },
+    { x: 660, y: 318, w: 120, h: 20, kind: "obsidian", collapsible: true, shake: 0, respawn: 0, collapsed: false }
   ];
 
   function activePlatforms() {
@@ -279,6 +279,12 @@
 
     for (const c of contacts) c.connected = true;
     for (const r of rotors) r.currentSpeed = r.speed;
+    for (const p of platforms) {
+      if (p.collapsible) { p.collapsed = false; p.shake = 0; p.respawn = 0; }
+    }
+    for (const p of bridgePlatforms) {
+      if (p.collapsible) { p.collapsed = false; p.shake = 0; p.respawn = 0; }
+    }
 
     if (mode === "tutorial") {
       crystals.push({
@@ -564,13 +570,38 @@
     player.grounded = false;
     if (player.vy >= 0) {
       for (const plat of activePlatforms()) {
+        if (plat.collapsed) continue;
         if (plat.kind !== "floor" && dropThroughTimer > 0) continue;
         const withinX = player.x + player.w > plat.x + 3 && player.x < plat.x + plat.w - 3;
         if (withinX && prevBottom <= plat.y + 10 && player.y + player.h >= plat.y) {
           player.y = plat.y - player.h;
           player.vy = 0;
           player.grounded = true;
+          // Trigger temporary collapse shake when standing on obsidian glass
+          if (plat.collapsible && mode !== "tutorial" && plat.shake === 0) {
+            plat.shake = 0.85;
+          }
           break;
+        }
+      }
+    }
+
+    // Update collapsing platforms & shattering ground effects
+    for (const plat of activePlatforms()) {
+      if (!plat.collapsible) continue;
+      if (plat.collapsed) {
+        plat.respawn -= dt;
+        if (plat.respawn <= 0) {
+          plat.collapsed = false;
+          plat.shake = 0;
+        }
+      } else if (plat.shake > 0) {
+        plat.shake -= dt;
+        if (plat.shake <= 0) {
+          plat.collapsed = true;
+          plat.respawn = 3.2;
+          shakeTime = 0.14;
+          spawnGlassBurst(plat.x + plat.w / 2, plat.y + plat.h / 2, "cyan", 18);
         }
       }
     }
@@ -717,12 +748,27 @@
 
   function drawPlatforms() {
     for (const p of activePlatforms()) {
+      if (p.collapsed) {
+        // Faint dashed outline showing where shattered platform will reform
+        ctx.save();
+        ctx.strokeStyle = "rgba(123, 224, 255, 0.25)";
+        ctx.setLineDash([6, 6]);
+        ctx.strokeRect(p.x, p.y, p.w, p.h);
+        ctx.restore();
+        continue;
+      }
+
+      const jx = p.shake > 0 ? (Math.random() - 0.5) * 5 : 0;
+      const jy = p.shake > 0 ? (Math.random() - 0.5) * 3 : 0;
+      ctx.save();
+      ctx.translate(jx, jy);
+
       // Base basalt slab
-      ctx.fillStyle = p.kind === "obsidian" ? "#1c1f2e" : "#221a1d";
+      ctx.fillStyle = p.shake > 0 ? "#4a2530" : p.kind === "obsidian" ? "#1c1f2e" : "#221a1d";
       ctx.fillRect(p.x, p.y, p.w, p.h);
 
       // Faceted top edge
-      ctx.fillStyle = p.kind === "obsidian" ? "#4cc9f0" : "#5e433a";
+      ctx.fillStyle = p.shake > 0 ? "#ff6b2b" : p.kind === "obsidian" ? "#4cc9f0" : "#5e433a";
       ctx.fillRect(p.x, p.y, p.w, 4);
 
       // Subtle diagonal 2D glass/rock facets
@@ -741,6 +787,7 @@
       // Outline
       ctx.strokeStyle = p.kind === "obsidian" ? "#2f3d59" : "#3a2926";
       ctx.strokeRect(p.x, p.y, p.w, p.h);
+      ctx.restore();
     }
   }
 
