@@ -502,7 +502,8 @@
       const wasActive = windActive;
       windActive = windCycle >= 3.8;
       if (windActive && !wasActive) {
-        windDir = Math.random() > 0.5 ? 1 : -1;
+        // Strictly alternating wind direction for rhythmic jump challenges
+        windDir *= -1;
       }
     } else {
       windActive = false;
@@ -548,7 +549,8 @@
     for (const r of activeRotors()) {
       const idx = rotors.indexOf(r);
       const linked = contacts.find((c) => c.rotorIndex === idx);
-      const speedMult = mode === "timing" && inSurge ? 1.28 : 1;
+      const waveSpeedMult = 1 + Math.min(0.45, (wave - 1) * 0.08);
+      const speedMult = (mode === "timing" && inSurge ? 1.28 : 1) * waveSpeedMult;
       const targetSpeed = linked && !linked.connected ? 0 : r.speed * speedMult;
       r.currentSpeed += (targetSpeed - r.currentSpeed) * Math.min(1, dt * 6);
       r.angle += r.currentSpeed * dt;
@@ -964,7 +966,8 @@
       const cx = c.x + c.w / 2;
       const cy = c.y + c.h / 2;
 
-      // Conduit line linking brush contact to its rotor
+      // Conduit line linking brush contact to its rotor (hidden/faded in hard waves when OFF)
+      const hideLine = !c.connected && (mode === "broken" || wave >= 3);
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(cx, c.y);
@@ -975,7 +978,7 @@
         ctx.setLineDash([8, 6]);
         ctx.lineDashOffset = -worldTime * 36;
       } else {
-        ctx.strokeStyle = "rgba(180, 120, 100, 0.35)";
+        ctx.strokeStyle = hideLine ? "rgba(180, 120, 100, 0.08)" : "rgba(180, 120, 100, 0.35)";
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 8]);
       }
