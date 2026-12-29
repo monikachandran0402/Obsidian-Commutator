@@ -96,6 +96,17 @@
   let dcActive = true;
   let dcFlowOffset = 0;
 
+  // Periodic wind gust state (pushes lightweight tokens & nudges player)
+  let windCycle = 0;
+  let windActive = false;
+  let windDir = 1; // 1 = right, -1 = left
+  let windStreaks = Array.from({ length: 14 }, () => ({
+    x: Math.random() * W,
+    y: 40 + Math.random() * (LAVA_Y - 80),
+    len: 35 + Math.random() * 55,
+    speed: 280 + Math.random() * 180
+  }));
+
   // Background distant ridge points
   const farRidge = [
     [0, 310], [85, 250], [175, 275], [270, 175], [355, 235],
@@ -248,6 +259,9 @@
     tutMined = false;
     syncTimer = 0;
     inSurge = false;
+    windCycle = 0;
+    windActive = false;
+    windDir = 1;
 
     player.x = mode === "tutorial" ? 180 : W / 2 - player.w / 2;
     player.y = 360;
@@ -425,6 +439,37 @@
     dcActive = activeContacts().every((c) => c.connected);
     if (dcActive) {
       dcFlowOffset = (dcFlowOffset + dt * 95) % 40;
+    }
+
+    // Periodic wind gusts (active for 2.2s every 6s, alternating direction)
+    if (state === "playing" && mode !== "tutorial") {
+      windCycle = (windCycle + dt) % 6.0;
+      const wasActive = windActive;
+      windActive = windCycle >= 3.8;
+      if (windActive && !wasActive) {
+        windDir = Math.random() > 0.5 ? 1 : -1;
+      }
+    } else {
+      windActive = false;
+    }
+
+    if (windActive) {
+      // Animate wind streaks across the quarry
+      for (const s of windStreaks) {
+        s.x += s.speed * windDir * dt;
+        if (s.x > W + 80) s.x = -80;
+        if (s.x < -80) s.x = W + 80;
+      }
+      // Push lightweight collectible tokens horizontally
+      for (const t of tokens) {
+        if (t.collected) continue;
+        t.x = Math.max(40, Math.min(W - 40, t.x + windDir * 42 * dt));
+      }
+    }
+
+    // Apply gentle wind nudge on the player (unguarded edges require careful movement)
+    if (windActive && state === "playing") {
+      player.x = Math.max(16, Math.min(W - 16 - player.w, player.x + windDir * 68 * dt));
     }
 
     // Timing mode surge cycle (gentle difficulty bump)
@@ -1021,6 +1066,32 @@
     }
   }
 
+  function drawWindGusts() {
+    if (!windActive) return;
+    ctx.save();
+    ctx.strokeStyle = "rgba(224, 242, 254, 0.32)";
+    ctx.lineWidth = 2;
+    for (const s of windStreaks) {
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(s.x + s.len * windDir, s.y);
+      ctx.stroke();
+    }
+
+    // Compact wind direction indicator
+    ctx.fillStyle = "rgba(18, 13, 18, 0.82)";
+    ctx.strokeStyle = "#7be0ff";
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(W / 2 - 90, H - 34, 180, 24);
+    ctx.strokeRect(W / 2 - 90, H - 34, 180, 24);
+    ctx.font = "700 11px 'Segoe UI', sans-serif";
+    ctx.fillStyle = "#e0f2fe";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(windDir === 1 ? "WIND GUST  →" : "←  WIND GUST", W / 2, H - 22);
+    ctx.restore();
+  }
+
   function drawParticles() {
     for (const p of particles) {
       ctx.save();
@@ -1113,6 +1184,7 @@
     drawHazards();
     drawParticles();
     drawLavaPool();
+    drawWindGusts();
     drawTutorialBanner();
     ctx.restore();
   }
